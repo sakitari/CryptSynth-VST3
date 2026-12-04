@@ -1,4 +1,5 @@
 #include "DrumsProcessor.h"
+#include "CryptUI.h"
 
 using namespace juce;
 using namespace drm;
@@ -342,7 +343,20 @@ void CryptDrumsProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& 
 
 AudioProcessorEditor* CryptDrumsProcessor::createEditor()
 {
-    return new GenericAudioProcessorEditor (*this);
+    using namespace cui;
+    std::vector<Row> rows;
+    rows.push_back ({
+        { "KICK",  { {"kickTune","TUNE"}, {"kickDecay","DECAY"}, {"kickClick","CLICK"}, {"kickPitch","PITCH DROP"}, {"kickLvl","LEVEL"} } },
+        { "SNARE", { {"snareTune","TUNE"}, {"snareDecay","DECAY"}, {"snareNoise","NOISE"}, {"snareLvl","LEVEL"} } } });
+    rows.push_back ({
+        { "HATS",    { {"hatTone","BRIGHT"}, {"hatClosed","CLOSED"}, {"hatOpen","OPEN"}, {"hatLvl","LEVEL"} } },
+        { "TOMS",    { {"tomTune","TUNE"}, {"tomDecay","DECAY"}, {"tomLvl","LEVEL"} } },
+        { "CYMBALS", { {"cymDecay","DECAY"}, {"cymTone","BRIGHT"}, {"cymLvl","LEVEL"} } } });
+    rows.push_back ({
+        { "GRIT", { {"drive","DRIVE"}, {"bits","BITS"}, {"rate","RATE DIV"} } },
+        { "ROOM", { {"revMix","MIX"}, {"revSize","SIZE"}, {"revDamp","DAMP"} } },
+        { "MIX",  { {"width","WIDTH"}, {"master","MASTER"} } } });
+    return new CryptEditor (*this, apvts, "CRYPT DRUMS", "synthesized war drums  .  no samples", std::move (rows));
 }
 
 // --- пресеты и состояние ---------------------------------------------------

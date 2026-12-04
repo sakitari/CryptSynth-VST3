@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "CryptUI.h"
 
 using namespace juce;
 
@@ -35,7 +36,7 @@ inline float osc (int type, float p, float dt)
         {
             const float a = twoPi * p;
             return (std::sin (a * 0.5f) * 0.6f + std::sin (a) + std::sin (a * 2.0f) * 0.8f
-                    + std::sin (a * 3.0f) * 0.5f + std::sin (a * 4.0f) * 0.4f + std::sin (a * 6.0f) * 0.25f) * 0.4f;
+                    + std::sin (a * 3.0f) * 0.5f + std::sin (a * 4.0f) * 0.4f + std::sin (a * 6.0f) * 0.25f) * 0.22f;
         }
         default: return pulse (p, dt, 0.25f);
     }
@@ -60,6 +61,23 @@ const std::vector<Preset>& presets()
                                  {"rel",0.5f}, {"cutoff",1500}, {"fenv",0.6f}, {"wobDepth",2}, {"revMix",0.35f}, {"chorus",0.2f} } },
         { "Tape Ghosts",       { {"w1",2}, {"w2",1}, {"lvl2",0.3f}, {"unison",3}, {"wobDepth",25}, {"wobRate",0.35f}, {"bits",10},
                                  {"rate",4}, {"atk",3.0f}, {"rel",6.0f}, {"revMix",0.7f}, {"revSize",0.95f}, {"hiss",0.4f}, {"cutoff",2200} } },
+        { "Castle Horns",      { {"det2",4}, {"unison",2}, {"spread",10}, {"sub",0.2f}, {"cutoff",1400}, {"fenv",0.6f},
+                                 {"atk",0.25f}, {"dec",0.5f}, {"sus",0.7f}, {"rel",0.6f}, {"revMix",0.35f} } },
+        { "Harpsichord",       { {"w1",4}, {"w2",4}, {"oct2",1}, {"lvl2",0.5f}, {"sub",0}, {"unison",1}, {"atk",0.002f},
+                                 {"dec",0.5f}, {"sus",0}, {"rel",0.4f}, {"cutoff",6000}, {"fenv",0.4f}, {"wobDepth",2},
+                                 {"chorus",0.15f}, {"revMix",0.3f}, {"bits",13}, {"rate",2} } },
+        { "Cathedral Organ",   { {"w1",3}, {"w2",3}, {"oct2",-1}, {"lvl2",0.4f}, {"unison",1}, {"cutoff",7000}, {"fenv",0},
+                                 {"atk",0.05f}, {"dec",0.1f}, {"sus",1}, {"rel",0.6f}, {"wobDepth",4}, {"chorus",0.2f},
+                                 {"revMix",0.65f}, {"revSize",0.95f}, {"revDamp",0.4f}, {"bits",14}, {"rate",1.5f} } },
+        { "Whispering Voices", { {"w1",2}, {"lvl2",0.3f}, {"unison",4}, {"spread",25}, {"choir",1.0f}, {"vowel",0.2f},
+                                 {"atk",2.5f}, {"rel",5.0f}, {"cutoff",4000}, {"fenv",0.1f}, {"hiss",0.3f}, {"bits",11},
+                                 {"revMix",0.7f}, {"revSize",0.9f} } },
+        { "Music Box",         { {"w1",2}, {"w2",2}, {"oct2",2}, {"det2",0}, {"lvl2",0.5f}, {"sub",0}, {"unison",1},
+                                 {"atk",0.002f}, {"dec",1.2f}, {"sus",0}, {"rel",1.5f}, {"cutoff",8000}, {"fenv",0},
+                                 {"wobDepth",8}, {"wobRate",0.5f}, {"hiss",0.25f}, {"bits",11}, {"chorus",0.1f}, {"revMix",0.6f} } },
+        { "Dungeon Drone",     { {"w2",1}, {"oct2",-1}, {"lvl2",0.5f}, {"sub",0.8f}, {"unison",2}, {"spread",12},
+                                 {"cutoff",600}, {"res",0.25f}, {"fenv",0.1f}, {"atk",1.5f}, {"sus",1}, {"rel",3.0f},
+                                 {"drive",0.3f}, {"wobDepth",10}, {"wobRate",0.3f}, {"revMix",0.3f} } },
     };
     return p;
 }
@@ -113,7 +131,7 @@ AudioProcessorValueTreeState::ParameterLayout CryptSynthProcessor::createLayout(
     add ("revMix",  "Reverb Mix", 0.0f, 1.0f, 0.4f);
     add ("revSize", "Reverb Size", 0.0f, 1.0f, 0.8f);
     add ("revDamp", "Reverb Damping", 0.0f, 1.0f, 0.5f);
-    add ("master",  "Master", 0.0f, 1.0f, 0.7f);
+    add ("master",  "Master", 0.0f, 1.0f, 0.6f);
     return l;
 }
 
@@ -213,11 +231,11 @@ void CryptSynthProcessor::renderVoice (cs::Voice& v, const cs::Snap& s, float ce
         l += o * std::cos (angle);
         r += o * std::sin (angle);
     }
-    l *= norm * 0.35f; r *= norm * 0.35f;
+    l *= norm * 0.16f; r *= norm * 0.16f;
 
     // саб-осциллятор, синус на октаву ниже
     const float subF = v.freq * 0.5f * std::exp2 (cents / 1200.0f);
-    const float sub = std::sin (twoPi * v.pSub) * s.sub * 0.35f;
+    const float sub = std::sin (twoPi * v.pSub) * s.sub * 0.2f;
     v.pSub += subF / sr; if (v.pSub >= 1.0f) v.pSub -= 1.0f;
     l += sub; r += sub;
 
@@ -375,7 +393,21 @@ void CryptSynthProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& 
 
 AudioProcessorEditor* CryptSynthProcessor::createEditor()
 {
-    return new GenericAudioProcessorEditor (*this);
+    using namespace cui;
+    std::vector<Row> rows;
+    rows.push_back ({
+        { "OSCILLATORS", { {"w1","OSC 1"}, {"w2","OSC 2"}, {"oct2","OCTAVE"}, {"det2","DETUNE"}, {"lvl2","LEVEL"}, {"sub","SUB"} } },
+        { "UNISON",      { {"unison","VOICES"}, {"spread","SPREAD"}, {"width","WIDTH"} } } });
+    rows.push_back ({
+        { "FILTER",   { {"cutoff","CUTOFF"}, {"res","RESO"}, {"fenv","ENV AMT"} } },
+        { "ENVELOPE", { {"atk","ATTACK"}, {"dec","DECAY"}, {"sus","SUSTAIN"}, {"rel","RELEASE"} } },
+        { "CHOIR",    { {"choir","AMOUNT"}, {"vowel","VOWEL"} } },
+        { "OUTPUT",   { {"master","MASTER"} } } });
+    rows.push_back ({
+        { "GRIT",  { {"drive","DRIVE"}, {"bits","BITS"}, {"rate","RATE DIV"}, {"hiss","HISS"} } },
+        { "TAPE",  { {"wobDepth","WOBBLE"}, {"wobRate","SPEED"} } },
+        { "SPACE", { {"chorus","CHORUS"}, {"revMix","REVERB"}, {"revSize","SIZE"}, {"revDamp","DAMP"} } } });
+    return new CryptEditor (*this, apvts, "CRYPT SYNTH", "dungeon synth  .  black metal", std::move (rows));
 }
 
 // --- пресеты ---------------------------------------------------------------
@@ -417,4 +449,8 @@ void CryptSynthProcessor::setStateInformation (const void* data, int size)
             apvts.replaceState (ValueTree::fromXml (*xml));
 }
 
+#ifndef CRYPT_NO_PLUGIN_FACTORY
+#ifndef CRYPT_NO_PLUGIN_FACTORY
 AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new CryptSynthProcessor(); }
+#endif
+#endif

@@ -46,6 +46,23 @@ int main (int argc, char** argv)
     const double sr = 44100.0;
     auto at = [&] (double beat, double bpm) { return (int) (beat * 60.0 / bpm * sr); };
 
+
+    // --- снимки интерфейса ---
+    {
+        auto shot = [&] (AudioProcessor& p, const char* name)
+        {
+            std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+            ed->setSize (ed->getWidth(), ed->getHeight());
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            File f = dir.getChildFile (name); f.deleteFile();
+            PNGImageFormat png;
+            if (auto os = f.createOutputStream()) png.writeImageToStream (img, *os);
+            printf ("%s: %dx%d\n", name, ed->getWidth(), ed->getHeight());
+        };
+        CryptSynthProcessor s; shot (s, "synth_ui.png");
+        CryptDrumsProcessor d; shot (d, "drums_ui.png");
+    }
+
     // --- барабаны: бласт-бит 190 bpm, потом сбивка на томах ---
     {
         CryptDrumsProcessor d;
@@ -73,7 +90,7 @@ int main (int argc, char** argv)
     }
 
     // --- синт: аккорд Am - F - G - Em пэдом (пресет Dungeon Strings), потом Black Metal Wall ---
-    for (int preset : { 0, 3 })
+    for (int preset = 0; preset < 13; ++preset)
     {
         CryptSynthProcessor s;
         s.setCurrentProgram (preset);
@@ -85,8 +102,8 @@ int main (int argc, char** argv)
                 m.addEvent (MidiMessage::noteOn (1, chords[c][k], (uint8) 100), (int) (c * 2.0 * sr));
                 m.addEvent (MidiMessage::noteOff (1, chords[c][k]), (int) ((c * 2.0 + 1.9) * sr));
             }
-        render (s, m, 10.0, dir.getChildFile (preset == 0 ? "synth_strings_demo.wav" : "synth_wall_demo.wav"),
-                preset == 0 ? "synth strings" : "synth wall");
+        render (s, m, 10.0, dir.getChildFile ("synth_preset_" + String (preset) + ".wav"),
+                s.getProgramName (preset).toRawUTF8());
     }
     return 0;
 }

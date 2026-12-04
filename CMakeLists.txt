@@ -82,3 +82,9 @@ if(CRYPT_BUILD_TESTS)
     target_link_libraries(CryptRender PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 endif()
 
+
+target_include_directories(CryptSynth PRIVATE Common)
+target_include_directories(CryptDrums PRIVATE Common)
+if(TARGET CryptRender)
+    target_include_directories(CryptRender PRIVATE Common)
+endif()
