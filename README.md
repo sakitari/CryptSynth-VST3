@@ -1,4 +1,4 @@
-# Crypt Synth: синт для dungeon synth / black metal (VST3)
+# Crypt Synth: синт для dungeon synth / black metal (VST3) by Claude
 
 ## Как получить .vst3 для Windows (без установки Visual Studio)
 1. Создай репозиторий на github.com и залей туда всё содержимое этой папки.
