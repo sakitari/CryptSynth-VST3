@@ -43,3 +43,42 @@ target_link_libraries(CryptSynth
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags)
+
+# ---------------------------------------------------------------------------
+# Crypt Drums - синтезированная драм-машина
+juce_add_plugin(CryptDrums
+    COMPANY_NAME "Crypt"
+    PLUGIN_MANUFACTURER_CODE Cryp
+    PLUGIN_CODE Crdr
+    FORMATS VST3
+    PRODUCT_NAME "Crypt Drums"
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+
+target_sources(CryptDrums PRIVATE
+    Drums/DrumsProcessor.cpp
+    Drums/DrumsProcessor.h)
+
+target_compile_definitions(CryptDrums PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0)
+
+target_link_libraries(CryptDrums
+    PRIVATE
+        juce::juce_audio_utils
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags)
+
+# Необязательная проверка: рендер демо-файла (cmake -DCRYPT_BUILD_TESTS=ON)
+if(CRYPT_BUILD_TESTS)
+    juce_add_console_app(CryptRender PRODUCT_NAME "CryptRender")
+    target_sources(CryptRender PRIVATE Tests/Render.cpp Source/PluginProcessor.cpp Drums/DrumsProcessor.cpp)
+    target_compile_definitions(CryptRender PRIVATE CRYPT_NO_PLUGIN_FACTORY=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_include_directories(CryptRender PRIVATE Source Drums)
+    target_link_libraries(CryptRender PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+endif()
+
