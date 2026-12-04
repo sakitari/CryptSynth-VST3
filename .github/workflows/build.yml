@@ -10,8 +10,10 @@ jobs:
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
-        run: cmake --build build --config Release --target CryptSynth_VST3
+        run: cmake --build build --config Release --target CryptSynth_VST3 CryptDrums_VST3
       - uses: actions/upload-artifact@v4
         with:
-          name: CryptSynth-VST3
-          path: build/CryptSynth_artefacts/Release/VST3/
+          name: Crypt-VST3
+          path: |
+            build/CryptSynth_artefacts/Release/VST3/
+            build/CryptDrums_artefacts/Release/VST3/
