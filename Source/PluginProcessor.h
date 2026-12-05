@@ -66,6 +66,8 @@ struct Snap
     float choir, vowel, drive, bits, rate;
     float wobDepth, wobRate;
     float chorus, revMix, revSize, revDamp, master;
+    int distType;
+    float distTone, distMix;
 };
 } // namespace cs
 
@@ -109,6 +111,7 @@ private:
     void renderVoice (cs::Voice& v, const cs::Snap& s, float cents, float& oL, float& oR);
     void renderRange (juce::AudioBuffer<float>& buf, int start, int end, const cs::Snap& s);
     void postFx (juce::AudioBuffer<float>& buf, const cs::Snap& s);
+    void distortion (juce::AudioBuffer<float>& buf, const cs::Snap& s);
     void setP (const char* id, float plainValue);
 
     std::array<cs::Voice, 8> voices;
@@ -125,6 +128,9 @@ private:
     float hissLpL = 0, hissLpR = 0;
     juce::Random rng;
     juce::dsp::Chorus<float> chorus;
+    juce::dsp::Oversampling<float> os { 2, 2, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true };
+    int maxBlock = 512;
+    std::array<float, 2> dcState { 0.0f, 0.0f }, toneState { 0.0f, 0.0f };
     juce::Reverb reverb;
 
     int currentProgram = 0;

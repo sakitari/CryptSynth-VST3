@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "DrumsProcessor.h"
+#include "CryptUI.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <cstdio>
 
@@ -49,9 +50,11 @@ int main (int argc, char** argv)
 
     // --- снимки интерфейса ---
     {
-        auto shot = [&] (AudioProcessor& p, const char* name)
+        auto shot = [&] (AudioProcessor& p, const char* name, int page = -1)
         {
             std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+            if (page >= 0)
+                if (auto* ce = dynamic_cast<cui::CryptEditor*> (ed.get())) ce->selectPage (page);
             ed->setSize (ed->getWidth(), ed->getHeight());
             auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
             File f = dir.getChildFile (name); f.deleteFile();
@@ -61,6 +64,33 @@ int main (int argc, char** argv)
         };
         CryptSynthProcessor s; shot (s, "synth_ui.png");
         CryptDrumsProcessor d; shot (d, "drums_ui.png");
+        shot (d, "drums_ui_snare.png", 1);
+    }
+
+    // --- громкость одиночных ударов по умолчанию ---
+    {
+        const int notes[] = { 36, 38, 42, 46, 41, 45, 48, 49, 51 };
+        const char* names[] = { "kick", "snare", "hatC", "hatO", "tomL", "tomM", "tomH", "crash", "ride" };
+        for (int i = 0; i < 9; ++i)
+        {
+            CryptDrumsProcessor d; MidiBuffer m;
+            m.addEvent (MidiMessage::noteOn (1, notes[i], (uint8) 100), 100);
+            render (d, m, 1.5, dir.getChildFile ("hit.wav"), names[i]);
+        }
+    }
+
+    // --- диагностика кика: что даёт пик ---
+    {
+        auto run = [&] (const char* label, const char* id, float v)
+        {
+            CryptDrumsProcessor d; MidiBuffer m;
+            if (id) d.apvts.getParameter (id)->setValueNotifyingHost (d.apvts.getParameter (id)->convertTo0to1 (v));
+            m.addEvent (MidiMessage::noteOn (1, 36, (uint8) 100), 100);
+            render (d, m, 1.5, dir.getChildFile ("hit.wav"), label);
+        };
+        run ("kick revMix=0", "revMix", 0.0f);
+        run ("kick loud=0", "loud", 0.0f);
+        run ("kick drive=0", "k_drv", 0.0f);
     }
 
     // --- барабаны: бласт-бит 190 bpm, потом сбивка на томах ---

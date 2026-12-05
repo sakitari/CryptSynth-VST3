@@ -88,3 +88,17 @@ target_include_directories(CryptDrums PRIVATE Common)
 if(TARGET CryptRender)
     target_include_directories(CryptRender PRIVATE Common)
 endif()
+
+# ---------- встроенные шрифты (Cinzel, Pirata One, лицензия OFL) ----------
+juce_add_binary_data(CryptFonts SOURCES
+    Common/Fonts/Cinzel.ttf
+    Common/Fonts/PirataOne.ttf)
+set_target_properties(CryptFonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(CryptSynth PRIVATE CryptFonts)
+target_link_libraries(CryptDrums PRIVATE CryptFonts)
+target_compile_definitions(CryptSynth PUBLIC CRYPT_HAS_FONTS=1)
+target_compile_definitions(CryptDrums PUBLIC CRYPT_HAS_FONTS=1)
+if(TARGET CryptRender)
+    target_link_libraries(CryptRender PRIVATE CryptFonts)
+    target_compile_definitions(CryptRender PUBLIC CRYPT_HAS_FONTS=1)
+endif()

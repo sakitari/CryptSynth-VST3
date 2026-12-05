@@ -1,5 +1,6 @@
 #include "DrumsProcessor.h"
 #include "CryptUI.h"
+#include "CryptDSP.h"
 
 using namespace juce;
 using namespace drm;
@@ -10,8 +11,6 @@ constexpr float twoPi = MathConstants<float>::twoPi;
 
 // "металлические" частоты (как у классических драм-машин) для хэтов и тарелок
 const float metalFreq[6] = { 263.0f, 400.0f, 421.0f, 474.0f, 587.0f, 845.0f };
-// панорама: хэт слева, томы по кругу, тарелки по краям
-const float panTable[NumDrums] = { 0.0f, 0.0f, -0.35f, -0.35f, 0.5f, 0.2f, -0.3f, -0.5f, 0.55f };
 
 float metallic (DrumVoice& v, float scale, float sr)
 {
@@ -25,22 +24,54 @@ float metallic (DrumVoice& v, float scale, float sr)
     return sum / 6.0f;
 }
 
+// Описание параметров каждого барабана
+struct Def
+{
+    const char* prefix; const char* name;
+    float tuneLo, tuneHi, tuneDef;
+    float decLo, decHi, decDef;
+    float lvl, pan, tone, drv;
+    const char* x1n; float x1Lo, x1Hi, x1Def;
+    const char* x2n; float x2Lo, x2Hi, x2Def;
+};
+
+const Def defs[NumDrums] = {
+    { "k",  "Kick",       30, 100, 52,    0.05f, 1.2f, 0.30f,  1.0f,  0.0f,  0.9f,  0.15f, "Click", 0, 1, 0.6f,      "Punch", 0, 1, 0.6f },
+    { "s",  "Snare",      120, 400, 215,  0.05f, 0.7f, 0.22f,  1.0f,  0.0f,  0.9f,  0.20f, "Noise", 0, 1, 0.7f,      "Snap",  0, 1, 0.6f },
+    { "hc", "Closed Hat", 0.5f, 2, 1,     0.02f, 0.4f, 0.06f,  0.8f, -0.35f, 1.0f, 0.08f, "Bright", 3000, 12000, 7500, "Metal", 0, 1, 0.7f },
+    { "ho", "Open Hat",   0.5f, 2, 1,     0.10f, 1.5f, 0.40f,  0.8f, -0.35f, 1.0f, 0.08f, "Bright", 3000, 12000, 7500, "Metal", 0, 1, 0.7f },
+    { "tl", "Tom Low",    60, 200, 95,    0.10f, 1.2f, 0.50f,  1.0f,  0.5f,  0.85f, 0.10f, "Punch", 0, 1, 0.5f,      "Click", 0, 1, 0.3f },
+    { "tm", "Tom Mid",    90, 260, 135,   0.10f, 1.2f, 0.45f,  1.0f,  0.2f,  0.85f, 0.10f, "Punch", 0, 1, 0.5f,      "Click", 0, 1, 0.3f },
+    { "th", "Tom High",   130, 360, 185,  0.10f, 1.2f, 0.38f,  1.0f, -0.3f,  0.85f, 0.10f, "Punch", 0, 1, 0.5f,      "Click", 0, 1, 0.3f },
+    { "cr", "Crash",      0.5f, 2, 1,     0.30f, 5.0f, 2.0f,   0.8f, -0.5f,  1.0f,  0.08f, "Bright", 2000, 10000, 5000, "Metal", 0, 1, 0.45f },
+    { "rd", "Ride",       0.5f, 2, 1,     0.30f, 4.0f, 1.4f,   0.7f,  0.55f, 1.0f,  0.08f, "Bright", 2000, 10000, 5000, "Bell",  0, 1, 0.5f },
+};
+
+const char* const suffixes[9] = { "lvl", "pan", "tune", "dec", "tone", "drv", "bit", "x1", "x2" };
+
+String pid (int d, int k) { return String (defs[d].prefix) + "_" + suffixes[k]; }
+
+// усиление каждого барабана до общей обработки (подогнано тестом по пиковому уровню)
+const float trim[NumDrums] = { 1.25f, 0.75f, 1.8f, 1.8f, 0.95f, 0.95f, 0.95f, 1.05f, 1.05f };
+
 struct Preset { const char* name; std::vector<std::pair<const char*, float>> values; };
 
+// ключ вида "*_bit" применяется ко всем барабанам сразу
 const std::vector<Preset>& presets()
 {
     static const std::vector<Preset> p = {
         { "Black Metal Kit", {} },
-        { "Raw Blast",   { {"kickTune",60}, {"kickDecay",0.15f}, {"kickClick",0.9f}, {"snareTune",240}, {"snareNoise",0.8f},
-                           {"snareDecay",0.14f}, {"hatClosed",0.03f}, {"drive",0.6f}, {"bits",8}, {"rate",3}, {"revMix",0.1f} } },
-        { "Dungeon Room",{ {"kickTune",48}, {"kickDecay",0.45f}, {"kickClick",0.3f}, {"snareDecay",0.3f}, {"snareNoise",0.55f},
-                           {"hatTone",5500}, {"revMix",0.5f}, {"revSize",0.85f}, {"revDamp",0.6f}, {"bits",12}, {"rate",1.5f}, {"drive",0.25f} } },
-        { "Tape Demo 94",{ {"bits",9}, {"rate",5}, {"drive",0.5f}, {"hatTone",4500}, {"cymTone",3500}, {"cymDecay",1.2f},
-                           {"revMix",0.25f}, {"kickClick",0.25f}, {"snareNoise",0.5f} } },
-        { "Cavern Toms",{ {"tomTune",0.7f}, {"tomDecay",0.8f}, {"revMix",0.6f}, {"revSize",0.95f}, {"kickTune",45},
-                          {"kickDecay",0.6f}, {"bits",12}, {"rate",1.5f} } },
-        { "Dry & Dead",  { {"revMix",0}, {"kickDecay",0.12f}, {"snareDecay",0.1f}, {"hatClosed",0.025f}, {"hatOpen",0.15f},
-                           {"cymDecay",0.6f}, {"drive",0.3f}, {"bits",11} } },
+        { "Raw Blast",   { {"k_tune",60}, {"k_dec",0.15f}, {"k_x1",0.9f}, {"k_drv",0.5f}, {"s_tune",240}, {"s_dec",0.16f},
+                           {"s_x1",0.8f}, {"s_drv",0.5f}, {"hc_dec",0.03f}, {"*_bit",10}, {"loud",0.8f}, {"revMix",0.1f}, {"rate",2} } },
+        { "Dungeon Room",{ {"k_tune",48}, {"k_dec",0.5f}, {"k_x1",0.3f}, {"s_dec",0.35f}, {"s_x1",0.55f}, {"*_tone",0.7f},
+                           {"revMix",0.55f}, {"revSize",0.9f}, {"revDamp",0.6f}, {"loud",0.4f} } },
+        { "Tape Demo 94",{ {"*_bit",9}, {"rate",4}, {"*_tone",0.6f}, {"k_x1",0.25f}, {"s_x1",0.5f}, {"*_drv",0.35f},
+                           {"revMix",0.25f}, {"cr_x1",3500}, {"rd_x1",3500}, {"hc_x1",4500}, {"ho_x1",4500} } },
+        { "Cavern Toms", { {"tl_tune",70}, {"tm_tune",100}, {"th_tune",140}, {"tl_dec",0.9f}, {"tm_dec",0.8f}, {"th_dec",0.7f},
+                           {"revMix",0.6f}, {"revSize",0.95f}, {"k_tune",45}, {"k_dec",0.6f} } },
+        { "Dry & Dead",  { {"revMix",0}, {"k_dec",0.12f}, {"s_dec",0.1f}, {"hc_dec",0.025f}, {"ho_dec",0.15f},
+                           {"cr_dec",0.6f}, {"rd_dec",0.6f}, {"*_drv",0.3f}, {"*_bit",11} } },
+        { "Cracked Fuzz",{ {"distType",2}, {"*_drv",0.7f}, {"loud",0.9f}, {"rate",1.5f}, {"revMix",0.15f} } },
     };
     return p;
 }
@@ -52,50 +83,56 @@ AudioProcessorValueTreeState::ParameterLayout CryptDrumsProcessor::createLayout(
     using F = AudioParameterFloat;
     using R = NormalisableRange<float>;
     AudioProcessorValueTreeState::ParameterLayout l;
+
+    for (int d = 0; d < NumDrums; ++d)
+    {
+        const auto& df = defs[d];
+        auto addF = [&] (int k, const String& label, float lo, float hi, float def, float skew = 1.0f)
+        {
+            l.add (std::make_unique<F> (ParameterID { pid (d, k), 1 }, String (df.name) + " " + label,
+                                        R (lo, hi, 0.0f, skew), def));
+        };
+        addF (0, "Level", 0.0f, 1.5f, df.lvl);
+        addF (1, "Pan", -1.0f, 1.0f, df.pan);
+        addF (2, "Tune", df.tuneLo, df.tuneHi, df.tuneDef);
+        addF (3, "Decay", df.decLo, df.decHi, df.decDef, 0.5f);
+        addF (4, "Tone", 0.0f, 1.0f, df.tone);
+        addF (5, "Drive", 0.0f, 1.0f, df.drv);
+        addF (6, "Crush Bits", 4.0f, 16.0f, 16.0f);
+        addF (7, df.x1n, df.x1Lo, df.x1Hi, df.x1Def);
+        addF (8, df.x2n, df.x2Lo, df.x2Hi, df.x2Def);
+    }
+
     auto add = [&] (const char* id, const char* name, float lo, float hi, float def, float skew = 1.0f)
     {
         l.add (std::make_unique<F> (ParameterID { id, 1 }, name, R (lo, hi, 0.0f, skew), def));
     };
-
-    add ("kickTune",   "Kick Tune (Hz)", 35.0f, 90.0f, 52.0f);
-    add ("kickDecay",  "Kick Decay", 0.05f, 1.0f, 0.28f, 0.5f);
-    add ("kickClick",  "Kick Click", 0.0f, 1.0f, 0.6f);
-    add ("kickPitch",  "Kick Pitch Drop", 0.0f, 1.0f, 0.5f);
-    add ("kickLvl",    "Kick Level", 0.0f, 1.0f, 0.9f);
-
-    add ("snareTune",  "Snare Tune (Hz)", 120.0f, 400.0f, 215.0f);
-    add ("snareDecay", "Snare Decay", 0.05f, 0.6f, 0.18f, 0.6f);
-    add ("snareNoise", "Snare Noise vs Tone", 0.0f, 1.0f, 0.7f);
-    add ("snareLvl",   "Snare Level", 0.0f, 1.0f, 0.8f);
-
-    add ("hatTone",    "Hat Brightness (Hz)", 3000.0f, 12000.0f, 7500.0f);
-    add ("hatClosed",  "Closed Hat Decay", 0.02f, 0.3f, 0.045f, 0.5f);
-    add ("hatOpen",    "Open Hat Decay", 0.1f, 1.5f, 0.35f, 0.5f);
-    add ("hatLvl",     "Hat Level", 0.0f, 1.0f, 0.6f);
-
-    add ("tomTune",    "Tom Tune", 0.5f, 2.0f, 1.0f);
-    add ("tomDecay",   "Tom Decay", 0.1f, 1.2f, 0.4f, 0.6f);
-    add ("tomLvl",     "Tom Level", 0.0f, 1.0f, 0.8f);
-
-    add ("cymDecay",   "Cymbal Decay", 0.3f, 4.0f, 1.8f, 0.6f);
-    add ("cymTone",    "Cymbal Brightness (Hz)", 2000.0f, 10000.0f, 5000.0f);
-    add ("cymLvl",     "Cymbal Level", 0.0f, 1.0f, 0.6f);
-
-    add ("drive",      "Drive", 0.0f, 1.0f, 0.4f);
-    add ("bits",       "Bit Depth", 4.0f, 16.0f, 10.0f);
-    add ("rate",       "Sample Rate Divider", 1.0f, 20.0f, 2.0f, 0.5f);
-    add ("revMix",     "Room Mix", 0.0f, 1.0f, 0.2f);
-    add ("revSize",    "Room Size", 0.0f, 1.0f, 0.5f);
-    add ("revDamp",    "Room Damping", 0.0f, 1.0f, 0.6f);
-    add ("width",      "Stereo Width", 0.0f, 1.0f, 0.6f);
-    add ("master",     "Master", 0.0f, 1.0f, 0.7f);
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "distType", 1 }, "Distortion Type", cdsp::shapeNames(), 0));
+    add ("rate",    "Sample Rate Divider", 1.0f, 20.0f, 1.0f, 0.5f);
+    add ("loud",    "Loudness", 0.0f, 1.0f, 0.25f);
+    add ("revMix",  "Room Mix", 0.0f, 1.0f, 0.2f);
+    add ("revSize", "Room Size", 0.0f, 1.0f, 0.5f);
+    add ("revDamp", "Room Damping", 0.0f, 1.0f, 0.6f);
+    add ("width",   "Stereo Width", 0.0f, 1.0f, 0.8f);
+    add ("master",  "Master", 0.0f, 1.5f, 1.0f);
     return l;
 }
 
 CryptDrumsProcessor::CryptDrumsProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "CRYPTDRUMS", createLayout())
+      apvts (*this, nullptr, "CRYPTDRUMS2", createLayout())
 {
+    for (int d = 0; d < NumDrums; ++d)
+        for (int k = 0; k < 9; ++k)
+            dp[(size_t) d][(size_t) k] = apvts.getRawParameterValue (pid (d, k));
+    pDistType = apvts.getRawParameterValue ("distType");
+    pRate = apvts.getRawParameterValue ("rate");
+    pLoud = apvts.getRawParameterValue ("loud");
+    pRevMix = apvts.getRawParameterValue ("revMix");
+    pRevSize = apvts.getRawParameterValue ("revSize");
+    pRevDamp = apvts.getRawParameterValue ("revDamp");
+    pWidth = apvts.getRawParameterValue ("width");
+    pMaster = apvts.getRawParameterValue ("master");
 }
 
 bool CryptDrumsProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -113,18 +150,31 @@ void CryptDrumsProcessor::prepareToPlay (double sampleRate, int)
 
 Snap CryptDrumsProcessor::readSnap() const
 {
-    auto g = [this] (const char* id) { return apvts.getRawParameterValue (id)->load(); };
     Snap s;
-    s.kickTune = g ("kickTune"); s.kickDecay = g ("kickDecay"); s.kickClick = g ("kickClick");
-    s.kickPitch = g ("kickPitch"); s.kickLvl = g ("kickLvl");
-    s.snareTune = g ("snareTune"); s.snareDecay = g ("snareDecay"); s.snareNoise = g ("snareNoise"); s.snareLvl = g ("snareLvl");
-    s.hatTone = g ("hatTone"); s.hatClosed = g ("hatClosed"); s.hatOpen = g ("hatOpen"); s.hatLvl = g ("hatLvl");
-    s.tomTune = g ("tomTune"); s.tomDecay = g ("tomDecay"); s.tomLvl = g ("tomLvl");
-    s.cymDecay = g ("cymDecay"); s.cymTone = g ("cymTone"); s.cymLvl = g ("cymLvl");
-    s.drive = g ("drive"); s.bits = g ("bits"); s.rate = g ("rate");
-    s.revMix = g ("revMix"); s.revSize = g ("revSize"); s.revDamp = g ("revDamp");
-    s.width = g ("width"); s.master = g ("master");
+    for (size_t d = 0; d < (size_t) NumDrums; ++d)
+    {
+        auto& o = s.d[d];
+        const auto& p = dp[d];
+        o.lvl = p[0]->load(); o.pan = p[1]->load(); o.tune = p[2]->load(); o.dec = p[3]->load();
+        o.tone = p[4]->load(); o.drv = p[5]->load(); o.bit = p[6]->load(); o.x1 = p[7]->load(); o.x2 = p[8]->load();
+    }
+    s.distType = (int) pDistType->load();
+    s.rate = pRate->load(); s.loud = pLoud->load();
+    s.revMix = pRevMix->load(); s.revSize = pRevSize->load(); s.revDamp = pRevDamp->load();
+    s.width = pWidth->load(); s.master = pMaster->load();
     return s;
+}
+
+void CryptDrumsProcessor::prepareDrive (const Snap& s)
+{
+    for (size_t d = 0; d < (size_t) NumDrums; ++d)
+    {
+        const float dr = s.d[d].drv;
+        driveG[d] = 1.0f + dr * dr * 50.0f;
+        driveC[d] = cdsp::comp (driveG[d], 0.4f);
+        crushOn[d] = s.d[d].bit < 15.9f;
+        crushLevels[d] = std::exp2 (jlimit (4.0f, 16.0f, s.d[d].bit) - 1.0f);
+    }
 }
 
 // General MIDI раскладка ударных
@@ -148,35 +198,35 @@ int CryptDrumsProcessor::noteToDrum (int note)
 void CryptDrumsProcessor::trigger (int drum, float vel, const Snap& s)
 {
     auto& v = voices[(size_t) drum];
+    const auto& p = s.d[(size_t) drum];
     v.active = true; v.choked = false; v.gain = 1.0f;
-    v.vel = vel; v.t = 0.0f; v.ph = 0.0f;
-    for (auto& p : v.mph) p = rng.nextFloat();
+    v.vel = vel; v.t = 0.0f; v.ph = 0.0f; v.ph2 = 0.0f;
+    for (auto& m : v.mph) m = rng.nextFloat();
     v.f1.reset(); v.f2.reset();
+    v.tau = p.dec;
+    v.life = p.dec * 8.0f + 0.05f;
+
+    // тон: ФНЧ на каждом ударе (0 = глухо, 1 = открыто)
+    const float fc = jmin (sr * 0.45f, 300.0f * std::exp2 (6.0f * p.tone));
+    v.lpA = 1.0f - std::exp (-twoPi * fc / sr);
+    v.lpState = 0.0f;
 
     switch (drum)
     {
-        case Kick:  v.tau = s.kickDecay; v.life = v.tau * 8.0f + 0.05f; break;
-        case Snare: v.tau = s.snareDecay; v.life = jmax (v.tau, 0.09f) * 8.0f;
-                    v.f1.set (1800.0f, 0.7f, sr); break;
-        case HatC:  v.tau = s.hatClosed; v.life = v.tau * 8.0f;
-                    v.f1.set (s.hatTone, 0.7f, sr); v.f2.set (s.hatTone, 0.7f, sr);
+        case Snare: v.life = jmax (p.dec, 0.1f) * 8.0f; v.f1.set (2200.0f, 0.7f, sr); break;
+        case HatC:  v.f1.set (p.x1, 0.7f, sr); v.f2.set (p.x1, 0.7f, sr);
                     voices[HatO].choked = true; // закрытый хэт глушит открытый
                     break;
-        case HatO:  v.tau = s.hatOpen; v.life = v.tau * 8.0f;
-                    v.f1.set (s.hatTone, 0.7f, sr); v.f2.set (s.hatTone, 0.7f, sr); break;
-        case TomL:  v.tau = s.tomDecay * 1.2f; v.life = v.tau * 8.0f; break;
-        case TomM:  v.tau = s.tomDecay;        v.life = v.tau * 8.0f; break;
-        case TomH:  v.tau = s.tomDecay * 0.8f; v.life = v.tau * 8.0f; break;
-        case Crash: v.tau = s.cymDecay; v.life = v.tau * 8.0f;
-                    v.f1.set (s.cymTone, 0.7f, sr); v.f2.set (s.cymTone, 0.7f, sr); break;
-        case Ride:  v.tau = s.cymDecay * 0.7f; v.life = v.tau * 8.0f;
-                    v.f1.set (s.cymTone, 0.7f, sr); v.f2.set (s.cymTone, 0.7f, sr); break;
+        case HatO:
+        case Crash:
+        case Ride:  v.f1.set (p.x1, 0.7f, sr); v.f2.set (p.x1, 0.7f, sr); break;
         default: break;
     }
 }
 
 float CryptDrumsProcessor::renderDrum (DrumVoice& v, int drum, const Snap& s)
 {
+    const auto& p = s.d[(size_t) drum];
     const float t = v.t;
     v.t += 1.0f / sr;
     const float n = rng.nextFloat() * 2.0f - 1.0f;
@@ -186,60 +236,73 @@ float CryptDrumsProcessor::renderDrum (DrumVoice& v, int drum, const Snap& s)
     {
         case Kick:
         {
-            const float f = s.kickTune * (1.0f + s.kickPitch * 5.0f * std::exp (-t / 0.02f));
-            v.ph += f / sr; if (v.ph >= 1.0f) v.ph -= 1.0f;
+            const float f = p.tune * (1.0f + p.x2 * 6.0f * std::exp (-t / 0.018f));
+            v.ph += f / sr;       if (v.ph >= 1.0f) v.ph -= 1.0f;
+            v.ph2 += 3200.0f / sr; if (v.ph2 >= 1.0f) v.ph2 -= 1.0f;
             const float body = std::sin (twoPi * v.ph) * std::exp (-t / v.tau);
-            const float click = n * std::exp (-t / 0.0012f) * s.kickClick;
-            x = std::tanh ((body + click * 0.7f) * 1.6f) * 0.95f * s.kickLvl;
+            const float click = (n * std::exp (-t / 0.001f) + std::sin (twoPi * v.ph2) * std::exp (-t / 0.0025f)) * p.x1;
+            x = (body + click * 0.9f) * trim[Kick];
             break;
         }
         case Snare:
         {
-            const float f = s.snareTune * (1.0f + 0.35f * std::exp (-t / 0.012f));
-            v.ph += f / sr; if (v.ph >= 1.0f) v.ph -= 1.0f;
-            const float tone = std::sin (twoPi * v.ph) * std::exp (-t / jmin (v.tau, 0.09f));
+            const float f = p.tune * (1.0f + 0.35f * std::exp (-t / 0.012f));
+            v.ph += f / sr;        if (v.ph >= 1.0f) v.ph -= 1.0f;
+            v.ph2 += f * 1.5f / sr; if (v.ph2 >= 1.0f) v.ph2 -= 1.0f;
+            const float tone = (std::sin (twoPi * v.ph) + 0.5f * std::sin (twoPi * v.ph2)) * std::exp (-t / jmin (v.tau, 0.1f));
             const float noise = v.f1.highpass (n) * std::exp (-t / v.tau);
-            x = (tone * (1.0f - s.snareNoise) * 0.9f + noise * s.snareNoise * 1.3f) * 0.8f * s.snareLvl;
+            const float snap = (rng.nextFloat() * 2.0f - 1.0f) * std::exp (-t / 0.004f) * p.x2;
+            x = (tone * (1.0f - p.x1) * 0.8f + noise * p.x1 * 1.3f + snap * 1.2f) * trim[Snare];
             break;
         }
         case HatC:
         case HatO:
         {
-            const float m = metallic (v, 1.0f, sr) * 0.7f + n * 0.3f;
+            const float m = metallic (v, p.tune, sr) * p.x2 + n * (1.0f - p.x2) * 0.8f;
             const float h = v.f2.highpass (v.f1.highpass (m));
-            x = h * std::exp (-t / v.tau) * 1.4f * 0.5f * s.hatLvl;
+            x = h * std::exp (-t / v.tau) * trim[drum];
             break;
         }
         case TomL: case TomM: case TomH:
         {
-            static const float base[3] = { 95.0f, 135.0f, 185.0f };
-            const float f = base[drum - TomL] * s.tomTune * (1.0f + 0.5f * std::exp (-t / 0.05f));
+            const float f = p.tune * (1.0f + p.x1 * 1.2f * std::exp (-t / 0.05f));
             v.ph += f / sr; if (v.ph >= 1.0f) v.ph -= 1.0f;
-            x = (std::sin (twoPi * v.ph) * std::exp (-t / v.tau) + n * std::exp (-t / 0.002f) * 0.15f) * 0.8f * s.tomLvl;
+            x = (std::sin (twoPi * v.ph) * std::exp (-t / v.tau) + n * std::exp (-t / 0.002f) * p.x2 * 0.5f) * trim[drum];
             break;
         }
         case Crash:
         {
-            const float m = n * 0.55f + metallic (v, 1.37f, sr) * 0.45f;
+            const float m = n * (1.0f - p.x2) + metallic (v, 1.37f * p.tune, sr) * p.x2;
             const float h = v.f2.highpass (v.f1.highpass (m));
-            x = h * std::exp (-t / v.tau) * (1.0f - std::exp (-t / 0.002f)) * 1.1f * 0.5f * s.cymLvl;
+            x = h * std::exp (-t / v.tau) * (1.0f - std::exp (-t / 0.002f)) * trim[Crash];
             break;
         }
         case Ride:
         {
-            const float m = n * 0.25f + metallic (v, 1.9f, sr) * 0.75f;
+            const float m = n * 0.25f + metallic (v, 1.9f * p.tune, sr) * 0.75f;
             const float h = v.f2.highpass (v.f1.highpass (m));
-            v.ph += 3300.0f / sr; if (v.ph >= 1.0f) v.ph -= 1.0f;
-            const float bell = std::sin (twoPi * v.ph) * 0.18f * std::exp (-t / 0.3f);
-            x = (h * std::exp (-t / v.tau) + bell) * 0.9f * 0.5f * s.cymLvl;
+            v.ph += 3300.0f * p.tune / sr; if (v.ph >= 1.0f) v.ph -= 1.0f;
+            const float bell = std::sin (twoPi * v.ph) * p.x2 * 0.35f * std::exp (-t / 0.3f);
+            x = (h * std::exp (-t / v.tau) + bell) * trim[Ride];
             break;
         }
         default: break;
     }
 
+    // тон -> дисторшн -> битность -> уровень (у каждого барабана свои)
+    v.lpState += v.lpA * (x - v.lpState);
+    x = v.lpState;
+    if (p.drv > 0.001f)
+        x = cdsp::shape (x, s.distType, driveG[(size_t) drum]) * driveC[(size_t) drum];
+    if (crushOn[(size_t) drum])
+    {
+        const float lv = crushLevels[(size_t) drum];
+        x = std::round (jlimit (-1.0f, 1.0f, x) * lv) / lv;
+    }
+
     if (v.choked) { v.gain *= 0.99f; if (v.gain < 0.001f) v.active = false; }
     if (t > v.life) v.active = false;
-    return x * (0.2f + 0.8f * v.vel) * v.gain;
+    return x * p.lvl * (0.2f + 0.8f * v.vel) * v.gain;
 }
 
 void CryptDrumsProcessor::renderRange (AudioBuffer<float>& buf, int start, int end, const Snap& s)
@@ -248,9 +311,9 @@ void CryptDrumsProcessor::renderRange (AudioBuffer<float>& buf, int start, int e
     auto* R = buf.getWritePointer (1);
 
     float gl[NumDrums], gr[NumDrums];
-    for (int d = 0; d < NumDrums; ++d)
+    for (size_t d = 0; d < (size_t) NumDrums; ++d)
     {
-        const float angle = (panTable[d] * s.width + 1.0f) * MathConstants<float>::pi * 0.25f;
+        const float angle = (jlimit (-1.0f, 1.0f, s.d[d].pan * s.width) + 1.0f) * MathConstants<float>::pi * 0.25f;
         gl[d] = std::cos (angle); gr[d] = std::sin (angle);
     }
 
@@ -264,7 +327,7 @@ void CryptDrumsProcessor::renderRange (AudioBuffer<float>& buf, int start, int e
             const float x = renderDrum (v, d, s);
             l += x * gl[d]; r += x * gr[d];
         }
-        L[i] = l * 0.4f; R[i] = r * 0.4f;
+        L[i] = l; R[i] = r;
     }
 }
 
@@ -274,43 +337,44 @@ void CryptDrumsProcessor::postFx (AudioBuffer<float>& buf, const Snap& s)
     auto* L = buf.getWritePointer (0);
     auto* R = buf.getWritePointer (1);
 
-    const float g = 1.0f + s.drive * 9.0f;
-    const float dn = 1.0f / std::sqrt (g);
-    const float levels = std::exp2 (jlimit (4.0f, 16.0f, s.bits) - 1.0f);
-    const bool crushOn = s.bits < 15.9f || s.rate > 1.01f;
-
-    for (int i = 0; i < n; ++i)
+    // общий делитель частоты дискретизации (лоу-фай)
+    if (s.rate > 1.01f)
     {
-        float l = L[i], r = R[i];
-        if (s.drive > 0.001f) { l = std::tanh (l * g) * dn; r = std::tanh (r * g) * dn; }
-        if (crushOn)
+        for (int i = 0; i < n; ++i)
         {
             crushCount += 1.0f;
-            if (crushCount >= s.rate)
-            {
-                crushCount -= s.rate;
-                heldL = std::round (jlimit (-1.0f, 1.0f, l) * levels) / levels;
-                heldR = std::round (jlimit (-1.0f, 1.0f, r) * levels) / levels;
-            }
-            l = heldL; r = heldR;
+            if (crushCount >= s.rate) { crushCount -= s.rate; heldL = L[i]; heldR = R[i]; }
+            L[i] = heldL; R[i] = heldR;
         }
-        L[i] = l; R[i] = r;
     }
+
+    // громкость: мягкий клиппер поднимает тихие части и держит пики
+    const float lg = 1.0f + s.loud * 3.0f;
+    const float ln = 1.0f / std::tanh (lg);
+    for (int i = 0; i < n; ++i) { L[i] = std::tanh (L[i] * lg) * ln; R[i] = std::tanh (R[i] * lg) * ln; }
 
     Reverb::Parameters rp;
     rp.roomSize = 0.3f + 0.7f * s.revSize;
     rp.damping = s.revDamp;
     rp.width = 1.0f;
     rp.wetLevel = s.revMix * 0.5f;
-    rp.dryLevel = 1.0f - 0.3f * s.revMix;
+    rp.dryLevel = 0.5f * (1.0f - 0.3f * s.revMix);   // Reverb в JUCE удваивает сухой сигнал
     rp.freezeMode = 0.0f;
     reverb.setParameters (rp);
     reverb.processStereo (L, R, n);
 
+    // мягкий лимитер на выходе: выше 0.8 пики плавно прижимаются к 1.0
+    auto soft = [] (float x)
+    {
+        const float a = std::abs (x);
+        if (a < 0.8f) return x;
+        const float y = 0.8f + 0.2f * std::tanh ((a - 0.8f) / 0.2f);
+        return x < 0.0f ? -y : y;
+    };
     for (int i = 0; i < n; ++i)
     {
-        L[i] = jlimit (-1.0f, 1.0f, L[i] * s.master);
-        R[i] = jlimit (-1.0f, 1.0f, R[i] * s.master);
+        L[i] = soft (L[i] * s.master);
+        R[i] = soft (R[i] * s.master);
     }
 }
 
@@ -321,6 +385,7 @@ void CryptDrumsProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& 
     if (buffer.getNumChannels() < 2) return;
 
     const auto s = readSnap();
+    prepareDrive (s);
     int pos = 0;
     for (const auto meta : midi)
     {
@@ -344,23 +409,36 @@ void CryptDrumsProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& 
 AudioProcessorEditor* CryptDrumsProcessor::createEditor()
 {
     using namespace cui;
-    std::vector<Row> rows;
-    rows.push_back ({
-        { "KICK",  { {"kickTune","TUNE"}, {"kickDecay","DECAY"}, {"kickClick","CLICK"}, {"kickPitch","PITCH DROP"}, {"kickLvl","LEVEL"} } },
-        { "SNARE", { {"snareTune","TUNE"}, {"snareDecay","DECAY"}, {"snareNoise","NOISE"}, {"snareLvl","LEVEL"} } } });
-    rows.push_back ({
-        { "HATS",    { {"hatTone","BRIGHT"}, {"hatClosed","CLOSED"}, {"hatOpen","OPEN"}, {"hatLvl","LEVEL"} } },
-        { "TOMS",    { {"tomTune","TUNE"}, {"tomDecay","DECAY"}, {"tomLvl","LEVEL"} } },
-        { "CYMBALS", { {"cymDecay","DECAY"}, {"cymTone","BRIGHT"}, {"cymLvl","LEVEL"} } } });
-    rows.push_back ({
-        { "GRIT", { {"drive","DRIVE"}, {"bits","BITS"}, {"rate","RATE DIV"} } },
-        { "ROOM", { {"revMix","MIX"}, {"revSize","SIZE"}, {"revDamp","DAMP"} } },
-        { "MIX",  { {"width","WIDTH"}, {"master","MASTER"} } } });
-    return new CryptEditor (*this, apvts, "CRYPT DRUMS", "synthesized war drums  .  no samples", std::move (rows));
+    static const char* const shortName[NumDrums] = { "KICK", "SNARE", "HAT C", "HAT O", "TOM L", "TOM M", "TOM H", "CRASH", "RIDE" };
+
+    std::vector<Page> pages;
+    for (int d = 0; d < NumDrums; ++d)
+    {
+        const auto& df = defs[d];
+        Page pg;
+        pg.name = shortName[d];
+        Row row;
+        row.push_back ({ String (df.name).toUpperCase(),
+                         { { pid (d, 0), "LEVEL" }, { pid (d, 1), "PAN" }, { pid (d, 2), "TUNE" }, { pid (d, 3), "DECAY" },
+                           { pid (d, 4), "TONE" }, { pid (d, 7), String (df.x1n).toUpperCase() },
+                           { pid (d, 8), String (df.x2n).toUpperCase() } } });
+        row.push_back ({ "GRIT", { { pid (d, 5), "DRIVE" }, { pid (d, 6), "CRUSH" } } });
+        pg.rows.push_back (std::move (row));
+        pages.push_back (std::move (pg));
+    }
+
+    std::vector<Row> global;
+    global.push_back ({
+        { "DISTORTION", { { "distType", "TYPE" } } },
+        { "ROOM",       { { "revMix", "MIX" }, { "revSize", "SIZE" }, { "revDamp", "DAMP" } } },
+        { "BUS",        { { "rate", "RATE DIV" }, { "width", "WIDTH" }, { "loud", "LOUD" }, { "master", "MASTER" } } } });
+
+    return new CryptEditor (*this, apvts, "Crypt Drums", "war drums forged in the dark  -  no samples",
+                            std::move (pages), std::move (global));
 }
 
 // --- пресеты и состояние ---------------------------------------------------
-void CryptDrumsProcessor::setP (const char* id, float plainValue)
+void CryptDrumsProcessor::setP (const String& id, float plainValue)
 {
     if (auto* p = apvts.getParameter (id))
         p->setValueNotifyingHost (p->convertTo0to1 (plainValue));
@@ -381,7 +459,13 @@ void CryptDrumsProcessor::setCurrentProgram (int index)
         if (auto* rp = dynamic_cast<RangedAudioParameter*> (p))
             rp->setValueNotifyingHost (rp->getDefaultValue());
     for (auto& kv : presets()[(size_t) index].values)
-        setP (kv.first, kv.second);
+    {
+        const String key (kv.first);
+        if (key.startsWithChar ('*'))
+            for (int d = 0; d < NumDrums; ++d) setP (String (defs[d].prefix) + key.substring (1), kv.second);
+        else
+            setP (key, kv.second);
+    }
 }
 
 void CryptDrumsProcessor::getStateInformation (MemoryBlock& dest)

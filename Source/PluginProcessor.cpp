@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "CryptUI.h"
+#include "CryptDSP.h"
 
 using namespace juce;
 
@@ -53,7 +54,7 @@ const std::vector<Preset>& presets()
         { "Frozen Organ",      { {"w1",3}, {"w2",3}, {"oct2",1}, {"lvl2",0.5f}, {"unison",1}, {"sub",0.4f}, {"cutoff",6500},
                                  {"atk",0.01f}, {"dec",0.1f}, {"sus",1}, {"rel",0.35f}, {"bits",12}, {"rate",2}, {"revMix",0.35f}, {"wobDepth",3} } },
         { "Black Metal Wall",  { {"w1",0}, {"w2",0}, {"det2",14}, {"unison",5}, {"spread",35}, {"sub",0.5f}, {"cutoff",1800},
-                                 {"res",0.3f}, {"fenv",0.2f}, {"drive",0.85f}, {"bits",8}, {"rate",6}, {"hiss",0.35f},
+                                 {"res",0.3f}, {"fenv",0.2f}, {"drive",0.8f}, {"distType",2}, {"distTone",7000}, {"bits",9}, {"rate",5}, {"hiss",0.35f},
                                  {"atk",0.05f}, {"rel",1.0f}, {"chorus",0.6f}, {"revMix",0.45f}, {"wobDepth",4} } },
         { "Cold Flute",        { {"w1",2}, {"w2",2}, {"oct2",1}, {"lvl2",0.3f}, {"unison",1}, {"sub",0}, {"atk",0.15f}, {"cutoff",5000},
                                  {"wobDepth",14}, {"wobRate",5.2f}, {"hiss",0.25f}, {"revMix",0.5f}, {"bits",13}, {"rate",2} } },
@@ -75,6 +76,13 @@ const std::vector<Preset>& presets()
         { "Music Box",         { {"w1",2}, {"w2",2}, {"oct2",2}, {"det2",0}, {"lvl2",0.5f}, {"sub",0}, {"unison",1},
                                  {"atk",0.002f}, {"dec",1.2f}, {"sus",0}, {"rel",1.5f}, {"cutoff",8000}, {"fenv",0},
                                  {"wobDepth",8}, {"wobRate",0.5f}, {"hiss",0.25f}, {"bits",11}, {"chorus",0.1f}, {"revMix",0.6f} } },
+        { "Necro Lead",        { {"w1",0}, {"w2",1}, {"det2",9}, {"lvl2",0.5f}, {"unison",2}, {"spread",14}, {"sub",0.2f},
+                                 {"cutoff",4500}, {"res",0.25f}, {"fenv",0.35f}, {"atk",0.01f}, {"dec",0.4f}, {"sus",0.7f},
+                                 {"rel",0.5f}, {"drive",0.85f}, {"distType",1}, {"distTone",8000}, {"bits",12}, {"rate",2},
+                                 {"chorus",0.3f}, {"revMix",0.35f}, {"hiss",0.2f} } },
+        { "Iron Fold",         { {"w1",2}, {"w2",2}, {"oct2",1}, {"lvl2",0.4f}, {"unison",1}, {"sub",0.2f}, {"cutoff",7000},
+                                 {"atk",0.01f}, {"dec",0.6f}, {"sus",0.6f}, {"rel",0.8f}, {"drive",0.5f}, {"distType",3},
+                                 {"distTone",10000}, {"distMix",0.7f}, {"revMix",0.45f}, {"wobDepth",3} } },
         { "Dungeon Drone",     { {"w2",1}, {"oct2",-1}, {"lvl2",0.5f}, {"sub",0.8f}, {"unison",2}, {"spread",12},
                                  {"cutoff",600}, {"res",0.25f}, {"fenv",0.1f}, {"atk",1.5f}, {"sus",1}, {"rel",3.0f},
                                  {"drive",0.3f}, {"wobDepth",10}, {"wobRate",0.3f}, {"revMix",0.3f} } },
@@ -120,7 +128,10 @@ AudioProcessorValueTreeState::ParameterLayout CryptSynthProcessor::createLayout(
 
     add ("choir",  "Choir Amount", 0.0f, 1.0f, 0.0f);
     add ("vowel",  "Choir Vowel (U-O-A)", 0.0f, 1.0f, 0.5f);
-    add ("drive",  "Drive", 0.0f, 1.0f, 0.1f);
+    l.add (std::make_unique<C> (ParameterID { "distType", 1 }, "Distortion Type", cdsp::shapeNames(), 0));
+    add ("drive",    "Drive", 0.0f, 1.0f, 0.1f);
+    add ("distTone", "Distortion Tone (Hz)", 400.0f, 16000.0f, 9000.0f, 0.4f);
+    add ("distMix",  "Distortion Mix", 0.0f, 1.0f, 1.0f);
     add ("bits",   "Bit Depth", 4.0f, 16.0f, 12.0f);
     add ("rate",   "Sample Rate Divider", 1.0f, 40.0f, 3.0f, 0.5f);
 
@@ -131,7 +142,7 @@ AudioProcessorValueTreeState::ParameterLayout CryptSynthProcessor::createLayout(
     add ("revMix",  "Reverb Mix", 0.0f, 1.0f, 0.4f);
     add ("revSize", "Reverb Size", 0.0f, 1.0f, 0.8f);
     add ("revDamp", "Reverb Damping", 0.0f, 1.0f, 0.5f);
-    add ("master",  "Master", 0.0f, 1.0f, 0.6f);
+    add ("master",  "Master", 0.0f, 1.5f, 0.8f);
     return l;
 }
 
@@ -151,6 +162,12 @@ void CryptSynthProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     sr = (float) sampleRate;
     for (auto& v : voices) { v.env.setSampleRate (sampleRate); v.active = false; v.fl.reset(); v.fr.reset(); }
     for (auto& f : formants) f.reset();
+
+    maxBlock = jmax (16, samplesPerBlock);
+    os.initProcessing ((size_t) maxBlock);
+    os.reset();
+    setLatencySamples (roundToInt (os.getLatencyInSamples()));
+    dcState = { 0.0f, 0.0f }; toneState = { 0.0f, 0.0f };
 
     dsp::ProcessSpec spec { sampleRate, (uint32) samplesPerBlock, 2 };
     chorus.prepare (spec);
@@ -173,6 +190,7 @@ cs::Snap CryptSynthProcessor::readSnap() const
     s.wobDepth = g ("wobDepth"); s.wobRate = g ("wobRate");
     s.chorus = g ("chorus"); s.revMix = g ("revMix"); s.revSize = g ("revSize");
     s.revDamp = g ("revDamp"); s.master = g ("master");
+    s.distType = (int) g ("distType"); s.distTone = g ("distTone"); s.distMix = g ("distMix");
     return s;
 }
 
@@ -276,6 +294,41 @@ void CryptSynthProcessor::renderRange (AudioBuffer<float>& buf, int start, int e
     }
 }
 
+void CryptSynthProcessor::distortion (AudioBuffer<float>& buf, const cs::Snap& s)
+{
+    const float g = std::pow (10.0f, s.drive * 42.0f / 20.0f);   // до +42 дБ перед клиппером
+    const float cmp = cdsp::comp (g);
+    const float osRate = sr * (float) os.getOversamplingFactor();
+    const float toneA = 1.0f - std::exp (-MathConstants<float>::twoPi * jmin (s.distTone, osRate * 0.45f) / osRate);
+    const float dcA = 1.0f - std::exp (-MathConstants<float>::twoPi * 15.0f / osRate);
+    const float mix = s.distMix;
+    const int total = buf.getNumSamples();
+
+    dsp::AudioBlock<float> whole (buf);
+    for (int start = 0; start < total; start += maxBlock)
+    {
+        const int len = jmin (maxBlock, total - start);
+        auto sub = whole.getSubBlock ((size_t) start, (size_t) len);
+        auto up = os.processSamplesUp (sub);          // дисторшн на 4-кратной частоте: меньше алиасинга
+        for (size_t ch = 0; ch < 2; ++ch)
+        {
+            float* d = up.getChannelPointer (ch);
+            float& dc = dcState[ch];
+            float& tn = toneState[ch];
+            for (size_t i = 0; i < up.getNumSamples(); ++i)
+            {
+                const float dry = d[i];
+                float wet = cdsp::shape (dry, s.distType, g) * cmp;
+                dc += dcA * (wet - dc);
+                wet -= dc;                              // убираем постоянную составляющую (после fuzz)
+                tn += toneA * (wet - tn);               // тон: срез верхов после дисторшн
+                d[i] = dry + (tn - dry) * mix;
+            }
+        }
+        os.processSamplesDown (sub);
+    }
+}
+
 void CryptSynthProcessor::postFx (AudioBuffer<float>& buf, const cs::Snap& s)
 {
     const int n = buf.getNumSamples();
@@ -294,15 +347,9 @@ void CryptSynthProcessor::postFx (AudioBuffer<float>& buf, const cs::Snap& s)
     formants[2].copyCoeffs (formants[0]); formants[3].copyCoeffs (formants[1]);
 
     const float c = s.choir;
-    const float g = 1.0f + s.drive * 9.0f;
-    const float dn = 1.0f / std::sqrt (g);
-    const float levels = std::exp2 (jlimit (4.0f, 16.0f, s.bits) - 1.0f);
-    const bool crushOn = s.bits < 15.9f || s.rate > 1.01f;
-
     for (int i = 0; i < n; ++i)
     {
         float l = L[i], r = R[i];
-
         if (c > 0.001f)
         {
             float lp, b1, b2, b3, b4;
@@ -313,27 +360,30 @@ void CryptSynthProcessor::postFx (AudioBuffer<float>& buf, const cs::Snap& s)
             l = l * (1.0f - c) + fmL * c;
             r = r * (1.0f - c) + fmR * c;
         }
-
         // шипение ленты
         const float nl = rng.nextFloat() * 2.0f - 1.0f, nr = rng.nextFloat() * 2.0f - 1.0f;
         hissLpL += 0.35f * (nl - hissLpL); hissLpR += 0.35f * (nr - hissLpR);
-        l += hissLpL * s.hiss * 0.04f;
-        r += hissLpR * s.hiss * 0.04f;
+        L[i] = l + hissLpL * s.hiss * 0.04f;
+        R[i] = r + hissLpR * s.hiss * 0.04f;
+    }
 
-        if (s.drive > 0.001f) { l = std::tanh (l * g) * dn; r = std::tanh (r * g) * dn; }
+    distortion (buf, s);
 
-        if (crushOn)
+    // bitcrusher
+    const float levels = std::exp2 (jlimit (4.0f, 16.0f, s.bits) - 1.0f);
+    if (s.bits < 15.9f || s.rate > 1.01f)
+    {
+        for (int i = 0; i < n; ++i)
         {
             crushCount += 1.0f;
             if (crushCount >= s.rate)
             {
                 crushCount -= s.rate;
-                heldL = std::round (jlimit (-1.0f, 1.0f, l) * levels) / levels;
-                heldR = std::round (jlimit (-1.0f, 1.0f, r) * levels) / levels;
+                heldL = std::round (jlimit (-1.0f, 1.0f, L[i]) * levels) / levels;
+                heldR = std::round (jlimit (-1.0f, 1.0f, R[i]) * levels) / levels;
             }
-            l = heldL; r = heldR;
+            L[i] = heldL; R[i] = heldR;
         }
-        L[i] = l; R[i] = r;
     }
 
     // хорус
@@ -394,20 +444,25 @@ void CryptSynthProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& 
 AudioProcessorEditor* CryptSynthProcessor::createEditor()
 {
     using namespace cui;
-    std::vector<Row> rows;
-    rows.push_back ({
+    Page page;
+    page.rows.push_back ({
         { "OSCILLATORS", { {"w1","OSC 1"}, {"w2","OSC 2"}, {"oct2","OCTAVE"}, {"det2","DETUNE"}, {"lvl2","LEVEL"}, {"sub","SUB"} } },
         { "UNISON",      { {"unison","VOICES"}, {"spread","SPREAD"}, {"width","WIDTH"} } } });
-    rows.push_back ({
+    page.rows.push_back ({
         { "FILTER",   { {"cutoff","CUTOFF"}, {"res","RESO"}, {"fenv","ENV AMT"} } },
         { "ENVELOPE", { {"atk","ATTACK"}, {"dec","DECAY"}, {"sus","SUSTAIN"}, {"rel","RELEASE"} } },
-        { "CHOIR",    { {"choir","AMOUNT"}, {"vowel","VOWEL"} } },
-        { "OUTPUT",   { {"master","MASTER"} } } });
-    rows.push_back ({
-        { "GRIT",  { {"drive","DRIVE"}, {"bits","BITS"}, {"rate","RATE DIV"}, {"hiss","HISS"} } },
-        { "TAPE",  { {"wobDepth","WOBBLE"}, {"wobRate","SPEED"} } },
-        { "SPACE", { {"chorus","CHORUS"}, {"revMix","REVERB"}, {"revSize","SIZE"}, {"revDamp","DAMP"} } } });
-    return new CryptEditor (*this, apvts, "CRYPT SYNTH", "dungeon synth  .  black metal", std::move (rows));
+        { "CHOIR",    { {"choir","AMOUNT"}, {"vowel","VOWEL"} } } });
+    page.rows.push_back ({
+        { "DISTORTION", { {"distType","TYPE"}, {"drive","DRIVE"}, {"distTone","TONE"}, {"distMix","MIX"} } },
+        { "GRIT",       { {"bits","BITS"}, {"rate","RATE DIV"}, {"hiss","HISS"} } },
+        { "TAPE",       { {"wobDepth","WOBBLE"}, {"wobRate","SPEED"} } } });
+    page.rows.push_back ({
+        { "SPACE",  { {"chorus","CHORUS"}, {"revMix","REVERB"}, {"revSize","SIZE"}, {"revDamp","DAMP"} } },
+        { "OUTPUT", { {"master","MASTER"} } } });
+
+    std::vector<Page> pages;
+    pages.push_back (std::move (page));
+    return new CryptEditor (*this, apvts, "Crypt Synth", "dungeon synth  -  black metal", std::move (pages));
 }
 
 // --- пресеты ---------------------------------------------------------------

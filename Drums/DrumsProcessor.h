@@ -1,11 +1,13 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
+#include <atomic>
 #include <cmath>
 
 // ---------------------------------------------------------------------------
 //  Crypt Drums - синтезированная драм-машина (без сэмплов) для black metal /
-//  dungeon synth. Нота MIDI запускает барабан, параметры - тюнинг и грязь.
+//  dungeon synth. У каждого барабана свои настройки: уровень, панорама,
+//  высота, затухание, тон, дисторшн, битность и две особые ручки.
 // ---------------------------------------------------------------------------
 
 namespace drm
@@ -23,7 +25,6 @@ struct SVF
         a3 = g * a2;
     }
     void reset() { s1 = s2 = 0; }
-    // возвращает ВЧ-фильтрацию
     inline float highpass (float v0)
     {
         const float v3 = v0 - s2;
@@ -37,22 +38,22 @@ struct SVF
 
 enum Drum { Kick = 0, Snare, HatC, HatO, TomL, TomM, TomH, Crash, Ride, NumDrums };
 
-struct DrumVoice
-{
-    bool active = false, choked = false;
-    float vel = 0, t = 0, tau = 0.2f, life = 1.0f, gain = 1.0f, ph = 0;
-    std::array<float, 6> mph {};
-    SVF f1, f2;
-};
+struct DrumSnap { float lvl, pan, tune, dec, tone, drv, bit, x1, x2; };
 
 struct Snap
 {
-    float kickTune, kickDecay, kickClick, kickPitch, kickLvl;
-    float snareTune, snareDecay, snareNoise, snareLvl;
-    float hatTone, hatClosed, hatOpen, hatLvl;
-    float tomTune, tomDecay, tomLvl;
-    float cymDecay, cymTone, cymLvl;
-    float drive, bits, rate, revMix, revSize, revDamp, width, master;
+    std::array<DrumSnap, NumDrums> d;
+    int distType;
+    float rate, loud, revMix, revSize, revDamp, width, master;
+};
+
+struct DrumVoice
+{
+    bool active = false, choked = false;
+    float vel = 0, t = 0, tau = 0.2f, life = 1.0f, gain = 1.0f, ph = 0, ph2 = 0;
+    float lpState = 0, lpA = 1.0f;
+    std::array<float, 6> mph {};
+    SVF f1, f2;
 };
 } // namespace drm
 
@@ -92,13 +93,21 @@ private:
     static int noteToDrum (int note);
 
     drm::Snap readSnap() const;
+    void prepareDrive (const drm::Snap& s);
     void trigger (int drum, float vel, const drm::Snap& s);
     float renderDrum (drm::DrumVoice& v, int drum, const drm::Snap& s);
     void renderRange (juce::AudioBuffer<float>& buf, int start, int end, const drm::Snap& s);
     void postFx (juce::AudioBuffer<float>& buf, const drm::Snap& s);
-    void setP (const char* id, float plainValue);
+    void setP (const juce::String& id, float plainValue);
 
     std::array<drm::DrumVoice, drm::NumDrums> voices;
+    std::array<std::array<std::atomic<float>*, 9>, drm::NumDrums> dp {};
+    std::atomic<float> *pDistType = nullptr, *pRate = nullptr, *pLoud = nullptr, *pRevMix = nullptr,
+                       *pRevSize = nullptr, *pRevDamp = nullptr, *pWidth = nullptr, *pMaster = nullptr;
+
+    std::array<float, drm::NumDrums> driveG {}, driveC {}, crushLevels {};
+    std::array<bool, drm::NumDrums> crushOn {};
+
     float sr = 44100.0f;
     float heldL = 0, heldR = 0, crushCount = 0;
     juce::Random rng;
